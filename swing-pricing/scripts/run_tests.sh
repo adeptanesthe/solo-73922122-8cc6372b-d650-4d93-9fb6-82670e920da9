@@ -5,5 +5,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 export PYTHONPATH="${SWING_PYLIBS:-}${PYTHONPATH:+:$PYTHONPATH}"
 python3 tests/test_service.py
+python3 tests/test_recompute.py
 python3 tests/test_web.py
+python3 tests/test_recompute_web.py
 echo "ALL TESTS PASSED"

@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% block body %}
+<p><a href="{{ url_for('day_detail', day_id=view.day.day_id) }}">← 返回工作日 {{ view.day.day_date }}</a>
+   &nbsp;|&nbsp; <a href="{{ url_for('index') }}">返回总览</a></p>
+
+{% set o = view.order %}
+<section class="card">
+  <h2>柜台单号 {{ o.order_no }} ·
+    <span class="{{ 'badge-sub' if o.kind=='sub' else 'badge-red' }}">{{ o.kind|kind_cn }}</span>
+    {{ o.shares }} 份 ·
+    <span class="tag {{ view.day.status }}">{{ view.day.status|status_cn }}</span>
+    <span class="muted">生效第 {{ view.active_version }} 版</span>
+  </h2>
+  <table>
+    <tr>
+      <th>原确认款（第 1 版，元）</th>
+      <td class="num">{{ view.original_amount_cents|money }}</td>
+      <th>当前确认款（第 {{ view.active_version }} 版，元）</th>
+      <td class="num"><strong>{{ view.active_amount_cents|money }}</strong></td>
+    </tr>
+    <tr>
+      <th>待生效新款（元）</th>
+      <td class="num muted">{{ view.pending_amount_cents|money if view.pending_amount_cents is not none else '—' }}{% if view.pending_version %}（第 {{ view.pending_version }} 版，生效后启用）{% endif %}</td>
+      <th>历次已办补差合计（元，收正付负）</th>
+      <td class="num">{{ view.settled_sum_cents|signed_money }}</td>
+    </tr>
+  </table>
+
+  <div class="due-box {{ 'due-zero' if view.due_cents == 0 else '' }}">
+    <strong>待办余额：{{ view.due_cents|signed_money }} 元</strong><br>
+    <span class="hint">{{ view.due_cents|due_wording }}。待办 = 重算款 − 原确认款 − 历次已办补差。</span>
+  </div>
+
+  {% if view.day.status == 'recomputing' %}
+  <p class="flash error" style="margin-bottom:10px">重算待生效期间可继续办理上一版（第 {{ view.active_version }} 版）差额；
+    先入账的款在新版本生效后自动计入新余额。</p>
+  {% endif %}
+
+  <form class="inline" method="post" action="{{ url_for('order_settle', order_no=o.order_no) }}">
+    <input name="amount" placeholder="办款金额 元（收款正/付款负）" required inputmode="decimal" style="width:260px">
+    <button type="submit" {{ 'disabled' if view.due_cents == 0 else '' }}>登记办款</button>
+  </form>
+  <p class="hint">基金收款记正、基金付款记负；金额精确到分。待办为 0（已办清）时无款可办，重复提交将被拒收。</p>
+</section>
+
+<section class="card">
+  <h2>历次办款流水（{{ view.settlements|length }} 笔）</h2>
+  <table>
+    <thead><tr><th class="num">#</th><th>时间</th><th class="num">本次办款(元)</th>
+      <th class="num">办前待办(元)</th><th class="num">办后待办(元)</th>
+      <th class="num">生效版本</th><th>说明</th></tr></thead>
+    <tbody>
+    {% for s in view.settlements %}
+      <tr>
+        <td class="num">{{ s.settlement_id }}</td>
+        <td class="muted">{{ s.created_at }}</td>
+        <td class="num">{{ s.amount_cents|signed_money }}</td>
+        <td class="num">{{ s.due_before_cents|signed_money }}</td>
+        <td class="num {{ 'due-zero' if s.due_after_cents == 0 else '' }}">{{ s.due_after_cents|signed_money }}</td>
+        <td class="num">v{{ s.pricing_version }}</td>
+        <td class="muted">{{ s.note }}</td>
+      </tr>
+    {% else %}
+      <tr><td colspan="7" class="muted">尚无办款记录。</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endblock %}

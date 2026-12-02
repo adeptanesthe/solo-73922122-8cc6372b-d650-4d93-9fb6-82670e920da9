@@ -34,6 +34,13 @@
   .tag.open { background:#e8f0fe; color:#1f5fa8; }
   .tag.closed { background:#fff4e0; color:#9a6200; }
   .tag.confirmed { background:#e6f4ea; color:var(--ok); }
+  .tag.recomputing { background:#f3e8fd; color:#6a2c91; }
+  tr.row-active { background:#eef7f0; }
+  tr.row-pending { background:#faf3e6; color:#7a5a20; }
+  .due-box { margin:14px 0; padding:12px 14px; border-radius:8px; background:#eef4fc;
+             border:1px solid #cfe0f5; font-size:14px; line-height:1.9; }
+  .due-box.due-zero, .due-zero { color:var(--ok); }
+  button:disabled { background:#aab4bd; border-color:#aab4bd; cursor:not-allowed; }
   .muted { color:#66757f; font-size:12px; }
   a { color:var(--brand); text-decoration:none; }
   .badge-sub { color:#1f5fa8; }
@@ -44,7 +51,7 @@
 <body>
 <header>
   <h1>单只基金摆动定价（Swing Pricing）演练页</h1>
-  <p>净值/调价额单位精确到 0.01 分 · 金额按分四舍五入、最大余数法分单 · SQLite 留单</p>
+  <p>净值/调价额单位精确到 0.01 分 · 金额按分四舍五入、最大余数法分单 · 基础净值可更正重算、差额按单号办清 · SQLite 留单</p>
 </header>
 <main>
   {% with messages = get_flashed_messages(with_categories=true) %}

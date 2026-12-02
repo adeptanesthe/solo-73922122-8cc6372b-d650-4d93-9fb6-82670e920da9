@@ -25,8 +25,12 @@ def create_app(db_path: str | None = None) -> Flask:
 
     app.jinja_env.filters["price"] = service.price_text
     app.jinja_env.filters["money"] = service.money_text
+    app.jinja_env.filters["signed_money"] = service.signed_money_text
     app.jinja_env.filters["kind_cn"] = service._kind_cn
     app.jinja_env.filters["status_cn"] = service._status_cn
+    app.jinja_env.filters["due_wording"] = service.due_wording
+    app.jinja_env.filters["pv_status_cn"] = lambda s: {
+        "active": "生效中", "pending": "待生效", "superseded": "已停用"}.get(s, s)
 
     # ---------------- 页面 ----------------
     @app.get("/")
@@ -51,9 +55,11 @@ def create_app(db_path: str | None = None) -> Flask:
             day = service.get_day(conn, day_id)
             summary = service.day_summary(conn, day)
             confirms = service.list_confirmations(conn, day_id)
+            correction = service.day_correction(conn, day)
             open_day = service.get_open_day(conn)
             return render_template("day.html", day=day, summary=summary,
-                                   confirms=confirms, open_day=open_day)
+                                   confirms=confirms, correction=correction,
+                                   open_day=open_day)
         finally:
             conn.close()
 
@@ -128,6 +134,75 @@ def create_app(db_path: str | None = None) -> Flask:
         finally:
             conn.close()
 
+    # ---------- 更正重算 / 生效（HTML 表单） ----------
+    @app.post("/days/<int:day_id>/recompute")
+    def recompute_day(day_id: int):
+        conn = get_db()
+        try:
+            try:
+                base = service.parse_price(
+                    request.form.get("base_nav", ""), "更正基础净值")
+                result = service.recompute_pricing(conn, day_id, base)
+                direction = {"up": "上调", "down": "下调"}.get(
+                    result["direction"], "未达门槛，不调价")
+                flash(f"已按新基础净值重算（第 {result['version']} 版，"
+                      f"统一净值 {service.price_text(result['final_nav'])} 元/份，{direction}）；"
+                      f"新款待生效，期间仍沿用上一版金额，可继续办理上一版差额。",
+                      "ok")
+            except service.ServiceError as e:
+                flash(f"更正失败，沿用上一版：{e}", "error")
+            return redirect(url_for("day_detail", day_id=day_id))
+        finally:
+            conn.close()
+
+    @app.post("/days/<int:day_id>/activate")
+    def activate_day(day_id: int):
+        conn = get_db()
+        try:
+            try:
+                result = service.activate_recompute(conn, day_id)
+                flash(result["message"], "ok")
+            except service.ServiceError as e:
+                flash(f"生效失败，沿用上一版：{e}", "error")
+            return redirect(url_for("day_detail", day_id=day_id))
+        finally:
+            conn.close()
+
+    # ---------- 柜台单号查询与办款（HTML） ----------
+    @app.get("/orders/<order_no>")
+    def order_counter(order_no: str):
+        conn = get_db()
+        try:
+            try:
+                view = service.get_order_counter(conn, order_no)
+                return render_template("order.html", view=view)
+            except service.ServiceError as e:
+                flash(str(e), "error")
+                return redirect(url_for("index"))
+        finally:
+            conn.close()
+
+    @app.post("/orders/lookup")
+    def order_lookup():
+        order_no = request.form.get("order_no", "").strip()
+        return redirect(url_for("order_counter", order_no=order_no))
+
+    @app.post("/orders/<order_no>/settle")
+    def order_settle(order_no: str):
+        conn = get_db()
+        try:
+            try:
+                cents = service.parse_signed_money(
+                    request.form.get("amount", ""), "办款金额")
+                result = service.settle_order(conn, order_no, cents)
+                due = result["due_after_cents"]
+                flash(f"办款已入账：{service.due_wording(due)}", "ok")
+            except service.ServiceError as e:
+                flash(str(e), "error")
+            return redirect(url_for("order_counter", order_no=order_no))
+        finally:
+            conn.close()
+
     # ---------------- JSON API（演练/自动化） ----------------
     @app.post("/api/orders")
     def api_create_order():
@@ -168,6 +243,9 @@ def create_app(db_path: str | None = None) -> Flask:
             item["summary"] = service.day_summary(conn, d)
             item["confirmations"] = [dict(c) for c in
                                       service.list_confirmations(conn, day_id)]
+            item["pricing_versions"] = [dict(v) for v in
+                                        service.list_pricing_versions(conn, day_id)]
+            item["correction"] = service.day_correction(conn, d)
             return jsonify(item)
         finally:
             conn.close()
@@ -208,6 +286,60 @@ def create_app(db_path: str | None = None) -> Flask:
         try:
             try:
                 result = service.confirm_day(conn, day_id)
+                return jsonify({"ok": True, **result})
+            except service.ServiceError as e:
+                return jsonify({"ok": False, "error": str(e)}), 409
+        finally:
+            conn.close()
+
+    @app.post("/api/days/<int:day_id>/recompute")
+    def api_recompute(day_id: int):
+        data = request.get_json(silent=True) or request.form
+        conn = get_db()
+        try:
+            try:
+                base = service.parse_price(data.get("base_nav", ""), "更正基础净值")
+                result = service.recompute_pricing(conn, day_id, base)
+                return jsonify({"ok": True, **result})
+            except service.ServiceError as e:
+                return jsonify({"ok": False, "error": str(e),
+                                "rolled_back": True}), 409
+        finally:
+            conn.close()
+
+    @app.post("/api/days/<int:day_id>/activate")
+    def api_activate(day_id: int):
+        conn = get_db()
+        try:
+            try:
+                result = service.activate_recompute(conn, day_id)
+                return jsonify({"ok": True, **result})
+            except service.ServiceError as e:
+                return jsonify({"ok": False, "error": str(e),
+                                "rolled_back": True}), 409
+        finally:
+            conn.close()
+
+    @app.get("/api/orders/<order_no>")
+    def api_order_counter(order_no: str):
+        conn = get_db()
+        try:
+            try:
+                return jsonify({"ok": True, **service.get_order_counter(conn, order_no)})
+            except service.ServiceError as e:
+                return jsonify({"ok": False, "error": str(e)}), 404
+        finally:
+            conn.close()
+
+    @app.post("/api/orders/<order_no>/settle")
+    def api_order_settle(order_no: str):
+        data = request.get_json(silent=True) or request.form
+        conn = get_db()
+        try:
+            try:
+                cents = service.parse_signed_money(
+                    data.get("amount", ""), "办款金额")
+                result = service.settle_order(conn, order_no, cents)
                 return jsonify({"ok": True, **result})
             except service.ServiceError as e:
                 return jsonify({"ok": False, "error": str(e)}), 409

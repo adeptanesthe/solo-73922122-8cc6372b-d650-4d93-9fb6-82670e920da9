@@ -3,7 +3,11 @@
 <p><a href="{{ url_for('index') }}">← 返回总览</a></p>
 
 <section class="card">
-  <h2>{{ day.day_date }} · <span class="tag {{ day.status }}">{{ day.status|status_cn }}</span></h2>
+  <h2>{{ day.day_date }} · <span class="tag {{ day.status }}">{{ day.status|status_cn }}</span>
+    {% if day.status in ('confirmed','recomputing') %}
+    <span class="muted">当前生效：第 {{ day.pricing_version }} 版</span>
+    {% endif %}
+  </h2>
   <table>
     <tr><th>申购总份额</th><td class="num">{{ summary.sub_shares }}</td>
         <th>赎回总份额</th><td class="num">{{ summary.red_shares }}</td>
@@ -42,6 +46,79 @@
   <p class="hint">净值与调价额最多 4 位小数（0.01 分）；基础净值须大于调价额，保证下调后仍为正。</p>
 </section>
 
+{% if day.status in ('confirmed', 'recomputing') %}
+<section class="card">
+  <h2>财务更正基础净值（重算）</h2>
+  {% if day.status == 'recomputing' %}
+  <p class="flash error" style="margin-top:0">第 {{ correction.pending_version.version }} 版重算待生效：
+    整日新款一起生效，生效前仍沿用上一版（第 {{ day.pricing_version }} 版）金额，
+    柜台可继续办理上一版差额，先入账的款自动计入新余额。</p>
+  <form class="inline" method="post" action="{{ url_for('activate_day', day_id=day.day_id) }}">
+    <button type="submit">整日新款一起生效（启用第 {{ correction.pending_version.version }} 版）</button>
+  </form>
+  {% else %}
+  <form class="inline" method="post" action="{{ url_for('recompute_day', day_id=day.day_id) }}">
+    <input name="base_nav" placeholder="更正基础净值 元/份" required inputmode="decimal" style="width:170px"
+           value="{{ day.base_nav/10000 }}">
+    <button type="submit">按新基础净值重算（沿用原份额、调价额、门槛）</button>
+  </form>
+  <p class="hint">更正失败自动回滚、沿用上一版；重算只生成待生效新版本，需再点“一起生效”。</p>
+  {% endif %}
+</section>
+
+<section class="card">
+  <h2>定价版本（原确认单与历次更正）</h2>
+  <table>
+    <thead><tr><th class="num">版本</th><th>状态</th><th class="num">基础净值</th>
+      <th class="num">调价额</th><th class="num">门槛</th><th class="num">统一净值</th>
+      <th>摆动</th><th class="num">净申购</th><th>生成时间</th><th>生效时间</th></tr></thead>
+    <tbody>
+    {% for v in correction.versions %}
+      <tr class="{{ 'row-active' if v.status=='active' else ('row-pending' if v.status=='pending' else '') }}">
+        <td class="num">第 {{ v.version }} 版{% if v.version == 1 %}（原确认）{% endif %}</td>
+        <td>{{ v.status|pv_status_cn }}</td>
+        <td class="num">{{ v.base_nav|price }}</td>
+        <td class="num">{{ v.adjustment|price }}</td>
+        <td class="num">{{ v.threshold }}</td>
+        <td class="num">{{ v.final_nav|price }}</td>
+        <td>{{ {'up':'上调','down':'下调'}.get(v.swing_direction, '未调价') }}</td>
+        <td class="num">{{ v.net_sub_shares }}</td>
+        <td class="muted">{{ v.created_at }}</td>
+        <td class="muted">{{ v.activated_at or '—' }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+
+<section class="card">
+  <h2>柜台差额台账（按单号进入办理）</h2>
+  <p class="hint">待办 = 重算款 − 原确认款 − 历次已办补差；收款记正、付款记负。
+    重算待生效期间“待办”按上一版计算，生效后自动并入新款余额。</p>
+  <table>
+    <thead><tr><th>单号</th><th>类型</th><th class="num">份额</th>
+      <th class="num">原确认款(元)</th><th class="num">当前款(元)</th>
+      <th class="num">待生效新款(元)</th><th class="num">已办补差合计(元)</th>
+      <th class="num">待办余额(元)</th><th></th></tr></thead>
+    <tbody>
+    {% for r in correction.per_order %}
+      <tr>
+        <td>{{ r.order_no }}</td>
+        <td class="{{ 'badge-sub' if r.kind=='sub' else 'badge-red' }}">{{ r.kind|kind_cn }}</td>
+        <td class="num">{{ r.shares }}</td>
+        <td class="num">{{ r.original_cents|money }}</td>
+        <td class="num"><strong>{{ r.active_cents|money }}</strong></td>
+        <td class="num muted">{{ r.pending_cents|money if r.pending_cents is not none else '—' }}</td>
+        <td class="num">{{ r.settled_sum_cents|signed_money }}</td>
+        <td class="num {{ 'due-zero' if r.due_cents == 0 else '' }}">{{ r.due_cents|signed_money }}</td>
+        <td><a href="{{ url_for('order_counter', order_no=r.order_no) }}">柜台办理 →</a></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endif %}
+
 <section class="card">
   <h2>当日留单（{{ summary.order_count }} 笔）</h2>
   <table>
@@ -62,23 +139,25 @@
 </section>
 
 <section class="card">
-  <h2>确认单（出单后同日一起可查）</h2>
+  <h2>确认单留痕（全部版本可查；原确认单照常查询）</h2>
   <table>
-    <thead><tr><th>单号</th><th>类型</th><th class="num">份额</th>
+    <thead><tr><th class="num">版本</th><th>单号</th><th>类型</th><th class="num">份额</th>
       <th class="num">成交净值(元/份)</th><th class="num">原始总款(元,4位)</th>
-      <th class="num">确认金额(元)</th></tr></thead>
+      <th class="num">确认金额(元)</th><th>确认时间</th></tr></thead>
     <tbody>
     {% for c in confirms %}
-      <tr>
+      <tr class="{{ 'row-active' if c.version == day.pricing_version and day.status != 'recomputing' else ('row-pending' if c.version > day.pricing_version else '') }}">
+        <td class="num">v{{ c.version }}{% if c.version == 1 %}（原）{% endif %}</td>
         <td>{{ c.order_no }}</td>
         <td class="{{ 'badge-sub' if c.kind=='sub' else 'badge-red' }}">{{ c.kind|kind_cn }}</td>
         <td class="num">{{ c.shares }}</td>
         <td class="num">{{ c.final_nav|price }}</td>
         <td class="num">{{ '%.4f'|format(c.raw_micros/10000) }}</td>
         <td class="num">{{ c.amount_cents|money }}</td>
+        <td class="muted">{{ c.confirmed_at }}</td>
       </tr>
     {% else %}
-      <tr><td colspan="6" class="muted">尚未出单或无确认记录。</td></tr>
+      <tr><td colspan="8" class="muted">尚未出单或无确认记录。</td></tr>
     {% endfor %}
     </tbody>
   </table>

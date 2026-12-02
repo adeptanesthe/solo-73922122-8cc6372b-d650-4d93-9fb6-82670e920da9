@@ -19,6 +19,15 @@
   </section>
 
   <section class="card">
+    <h2>柜台按单号查收/付差额</h2>
+    <form class="inline" method="post" action="{{ url_for('order_lookup') }}">
+      <input name="order_no" placeholder="数字单号，如 1001" required inputmode="numeric">
+      <button type="submit">查询待办并办理</button>
+    </form>
+    <p class="hint">查看原确认款、当前款、待生效新款、历次已办补差与待办余额；按页面金额办清差额。</p>
+  </section>
+
+  <section class="card">
     <h2>演练流程</h2>
     <ol class="muted" style="margin:0; padding-left:18px; line-height:1.9">
       <li>开放日柜台录单（可反复核对）。</li>
@@ -26,6 +35,8 @@
       <li>封单后录入基础净值、每份调价额、净份额门槛。</li>
       <li>出单：净申购/净赎回达门槛则统一净值上调/下调，否则用基础净值。</li>
       <li>确认单同日一起可查；出单中断重办不重复入账。</li>
+      <li>基础净值录错：工作日页更正重算（原份额/调价额/门槛不变），整日新款一起生效；更正失败沿用上一版。</li>
+      <li>柜台按单号办差额：收正付负，待办=重算款−原确认款−历次已办补差；重算期间可继续办上一版差额。</li>
     </ol>
   </section>
 </div>
